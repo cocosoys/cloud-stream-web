@@ -1,6 +1,6 @@
 // Postbuild: publish the runtime overlay scripts into dist/overlays/ under fixed names.
 //
-// What these are: two independent <script> patches that used to live in the
+// What these are: independent <script> patches that used to live in the
 // stream server repo (cloud-stream res/runtime-pkg/) and were injected into the
 // built bundle at packaging time. They are UI, so their source belongs here;
 // the packaging step only carries the built files.
@@ -10,6 +10,11 @@
 // fold them into the hashed app chunk, leaving the injector nothing to point
 // at — and the whole point of an overlay is that it can be dropped, versioned
 // and disabled separately from the app bundle.
+//
+// The quality-tier switcher used to be an overlay too. It is now a row inside
+// the Video Settings section (Sidebar.jsx, QUALITY_TIERS), because two entries
+// for one control — a floating rail plus the panel — read as two different
+// features. It is therefore part of the app chunk and NOT listed below.
 //
 // Why fixed names, not hashed: the injector writes the tag text, so the file
 // name is part of the contract. Cache busting is handled by the manifest
@@ -23,7 +28,6 @@ const src = path.join(here, 'src', 'overlays');
 const dst = path.join(here, 'dist', 'overlays');
 
 const OVERLAYS = [
-  ['web-quality.js', 'the quality-tier switcher is missing from the left rail'],
   ['web-binding.js', 'the cloud-binding panel is missing from the left rail'],
 ];
 

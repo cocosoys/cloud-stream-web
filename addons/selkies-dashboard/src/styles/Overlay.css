@@ -499,6 +499,90 @@
     background-color: transparent;
 }
 
+/* --- Cloud quality tiers --- */
+/* A radio group rather than a <select>: three named tiers with a one-line
+   consequence each. A dropdown would hide the cost (the client restarts) behind
+   a click, and the labels are too long to read as bare options. */
+.quality-tier-group {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+.quality-tier-option {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 8px 9px;
+    text-align: left;
+    background-color: var(--surface-inset);
+    color: var(--text);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius);
+    cursor: pointer;
+    font: inherit;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.quality-tier-option:hover:not(:disabled) {
+    background-color: var(--item-bg-hover);
+    border-color: var(--border-strong);
+}
+.quality-tier-option.is-active {
+    background-color: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text-strong);
+}
+.quality-tier-option.is-busy {
+    opacity: 0.6;
+    cursor: progress;
+}
+.quality-tier-option:disabled {
+    cursor: not-allowed;
+}
+.quality-tier-option:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+.quality-tier-name {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+}
+.quality-tier-hint {
+    font-size: 10px;
+    line-height: 1.35;
+    color: var(--text-muted);
+    opacity: 0.85;
+}
+.quality-tier-note {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--text-muted);
+}
+.quality-tier-note.is-pending {
+    color: var(--text-muted);
+}
+.quality-tier-note.is-ok {
+    color: var(--notification-success-color);
+}
+.quality-tier-note.is-error {
+    color: var(--error-color);
+}
+.quality-tier-foot {
+    margin: 0;
+    font-size: 10px;
+    line-height: 1.45;
+    color: var(--text-muted);
+    opacity: 0.75;
+}
+/* Narrow sidebars: three columns of CJK labels wrap into slivers. */
+@media (max-width: 420px) {
+    .quality-tier-group {
+        grid-template-columns: 1fr;
+    }
+}
+
 /* Labels for settings. */
 .dev-setting-item label {
     font-weight: 600;

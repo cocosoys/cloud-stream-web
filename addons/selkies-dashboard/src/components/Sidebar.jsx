@@ -211,6 +211,33 @@ const DEFAULT_PAINT_OVER_JPEG_QUALITY = 90;
 const DEFAULT_USE_CPU = false;
 const DEFAULT_H264_PAINTOVER_CRF = 18;
 const DEFAULT_USE_PAINT_OVER_QUALITY = true;
+
+/**
+ * Cloud-machine quality tiers (`POST /api/v1/control/quality/<tier>`).
+ *
+ * These are not encoder settings: a tier rewrites the *controlled machine's*
+ * `options.txt` (render distance, smooth lighting, mipmap) and the client is
+ * restarted to read it back. That is why they live in their own row instead of
+ * being folded into the bitrate/CRF sliders above: those change how this stream
+ * is encoded, these change how much the game draws in the first place. A player
+ * who moves the CRF slider expects the picture quality to change immediately;
+ * a player who picks "high" has to wait for a restart.
+ *
+ * The fps figures came from the same host the tiers were measured on (8 vCPU /
+ * 8 GB, 1280x720, llvmpipe). They are a hint, not a promise: the panel says
+ * "about" because a different machine will land elsewhere.
+ */
+const QUALITY_TIERS = [
+  { id: "high", nameKey: "sections.video.qualityTierHigh", name: "Quality",
+    hintKey: "sections.video.qualityTierHighHint", hint: "render distance 4 · smooth lighting · mipmap · ~35 fps" },
+  { id: "balanced", nameKey: "sections.video.qualityTierBalanced", name: "Balanced",
+    hintKey: "sections.video.qualityTierBalancedHint", hint: "render distance 4 · fast graphics · ~55 fps" },
+  { id: "turbo", nameKey: "sections.video.qualityTierTurbo", name: "High FPS",
+    hintKey: "sections.video.qualityTierTurboHint", hint: "render distance 3 · fast graphics · ~85 fps" },
+];
+/** Last clicked tier, per browser. Not the machine's state — see handler. */
+const QUALITY_TIER_STORE = "cs.quality.tier";
+
 /**
  * #117: what the encoder row shows before the server has said anything.
  *
@@ -1468,6 +1495,21 @@ function Sidebar() {
     parseInt(localStorage.getItem(getPrefixedKey("paint_over_jpeg_quality")), 10) ||
       DEFAULT_PAINT_OVER_JPEG_QUALITY
   );
+  /**
+   * Cloud quality tier.
+   *
+   * `qualityTier` is the *last tier this browser switched to*, not what the
+   * machine is running: cloud-stream has no read-only tier endpoint, so the
+   * only honest source is the operator's own action plus a note that says so.
+   * Showing nothing on a fresh browser is better than inventing "balanced".
+   */
+  const [qualityTier, setQualityTier] = useState(
+    () => localStorage.getItem(getPrefixedKey(QUALITY_TIER_STORE)) || ""
+  );
+  /** Tier currently being POSTed; disables the group so a double click cannot race. */
+  const [qualityBusy, setQualityBusy] = useState("");
+  /** One-line outcome under the group: pending / applied / failed. */
+  const [qualityNote, setQualityNote] = useState(null);
   const [selectedDpi, setSelectedDpi] = useState(
     parseInt(localStorage.getItem(getPrefixedKey("scaling_dpi")), 10) || deriveDpi(manualResolution(serverSettings))
   );
@@ -2413,6 +2455,73 @@ function Sidebar() {
     if (!Number.isFinite(selectedQuality)) return;
     setJpegQuality(selectedQuality);
     debouncedPostSetting({ jpeg_quality: selectedQuality });
+  };
+  /**
+   * Switch the controlled machine's quality tier.
+   *
+   * `credentials: "same-origin"` is the whole auth story: the page already holds
+   * the `selkies_token` cookie, and `/api/v1/control/*` accepts it. No token is
+   * put in the URL — this endpoint can restart the game, so it must never end up
+   * in a browser history or a proxy log.
+   *
+   * Three outcomes are reported differently because they *are* different:
+   * `restart: "game"` and `restart: "command"` mean the client is going down and
+   * coming back; anything else means the file was written but nothing will read
+   * it until someone restarts by hand. Saying "applied" there would be a lie the
+   * operator only discovers a minute later, staring at an unchanged picture.
+   */
+  const handleQualityTier = (tier) => {
+    if (!tier || qualityBusy) return;
+    const label = t(
+      (QUALITY_TIERS.find((entry) => entry.id === tier) || {}).nameKey || "",
+      tier
+    );
+    setQualityBusy(tier);
+    setQualityNote({
+      tone: "pending",
+      text: t("sections.video.qualityTierPending", { tier: label }),
+    });
+    fetch(`/api/v1/control/quality/${encodeURIComponent(tier)}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    })
+      .then((response) =>
+        response.json().catch(() => ({ ok: false, error: `HTTP ${response.status}` }))
+      )
+      .then((body) => {
+        setQualityBusy("");
+        if (!body || !body.ok) {
+          setQualityNote({
+            tone: "error",
+            text:
+              (body && (body.error || body.message)) ||
+              t("sections.video.qualityTierFailed", "Switch failed."),
+          });
+          return;
+        }
+        setQualityTier(tier);
+        try {
+          localStorage.setItem(getPrefixedKey(QUALITY_TIER_STORE), tier);
+        } catch (e) {
+          // Private mode: the choice simply does not survive a reload.
+        }
+        const restarting = body.restart === "game" || body.restart === "command";
+        setQualityNote({
+          tone: "ok",
+          text: restarting
+            ? t("sections.video.qualityTierAppliedRestarting", { tier: label })
+            : t("sections.video.qualityTierAppliedManual", { tier: label }),
+        });
+      })
+      .catch((err) => {
+        setQualityBusy("");
+        setQualityNote({
+          tone: "error",
+          text: t("sections.video.qualityTierNetwork", { error: String(err) }),
+        });
+      });
   };
   const handlePaintOverJpegQualityChange = (selectedQuality) => {
     if (!Number.isFinite(selectedQuality)) return;
@@ -3625,6 +3734,48 @@ function Sidebar() {
             </div>
             {sectionsOpen.settings && (
                 <div className="sidebar-section-content" id="settings-content">
+                  {/* Cloud quality tier. Rendered first because it is the choice
+                      with the longest feedback loop: everything below changes how
+                      this stream is encoded, this changes what the game draws and
+                      costs a client restart to take effect. */}
+                  <div className="dev-setting-item quality-tier-item">
+                    <label id="qualityTierLabel">
+                      {t("sections.video.qualityTierLabel", "Cloud quality")}
+                    </label>
+                    <div
+                      className="quality-tier-group"
+                      role="radiogroup"
+                      aria-labelledby="qualityTierLabel"
+                    >
+                      {QUALITY_TIERS.map((tier) => (
+                        <button
+                          key={tier.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={qualityTier === tier.id}
+                          className={`quality-tier-option${
+                            qualityTier === tier.id ? " is-active" : ""
+                          }${qualityBusy === tier.id ? " is-busy" : ""}`}
+                          disabled={!!qualityBusy}
+                          onClick={() => handleQualityTier(tier.id)}
+                        >
+                          <span className="quality-tier-name">{t(tier.nameKey, tier.name)}</span>
+                          <span className="quality-tier-hint">{t(tier.hintKey, tier.hint)}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {qualityNote && (
+                      <p className={`quality-tier-note is-${qualityNote.tone}`}>
+                        {qualityNote.text}
+                      </p>
+                    )}
+                    <p className="quality-tier-foot">
+                      {t(
+                        "sections.video.qualityTierFoot",
+                        "Writes the machine's options.txt (render distance, lighting, mipmap) and restarts the client. FPS figures are from 8 vCPU / 8 GB at 1280x720."
+                      )}
+                    </p>
+                  </div>
                   {canSwitchMode && (
                     <div className="dev-setting-item">
                       {" "}
