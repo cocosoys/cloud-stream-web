@@ -128,6 +128,7 @@ import { installAuthGuard } from './lib/auth-guard.js';
 import { getSessionToken, installSessionCookie, sessionAuthHeaders, sessionTokenProtocols } from './lib/session-token.js';
 import { displayFromKeyword, urlFragmentKeyword } from './lib/page-url.js';
 import { titleFromSettings } from './lib/page-title.js';
+import { CLOUD_FIXED_RESOLUTION, cloudResolutionString, isCloudResolutionLocked } from './lib/cloud-display-policy.js';
 import { storageKeyForServerKey, resolveSpec, tenBitStream, HIDPI_SPEC, RAW_POINTER_MOTION_SPEC, MAC_CMD_AS_CTRL_SPEC } from './lib/conditional-settings.js';
 import { CRASH_SAFE_SETTINGS, holdKeys, holdDisplaySettings, releaseHeldSettings, restoreHeldPicks } from './lib/held-settings.js';
 import { getRoutePrefix, getStorageAppName, canDecodeEncoder, canDecodeFullColor, fullColorDecoded, canDecodeTenBit, tenBitDecoded, DECODER_PROBE_TIMEOUT_MS, h264Framing, h264FramingReady, isCaptureRefusal, isMacDesktop, isSkiaWebKit, displayLabel, entryPageTag, pageTabId, serverAnswers, rememberCcStart, recalledCcStart, forgetCcStart } from './lib/util.js';
@@ -575,6 +576,12 @@ const CLIPBOARD_BACKLOG_POLL_MS = 20;
 window.manual_resolution = false;
 let manual_width = null;
 let manual_height = null;
+/**
+ * Cloud-game deployment policy: the stream keeps one framebuffer size and the
+ * user may not change it. The manual-resolution handlers below stay intact;
+ * `CLOUD_FIXED_RESOLUTION.enabled` is the single switch that restores them.
+ */
+let serverResolutionLocked = isCloudResolutionLocked();
 let originalWindowResizeHandler = null;
 let handleResizeUI_globalRef = null;
 let vncStripeDecoders = {};
@@ -1817,6 +1824,16 @@ if (isSharedMode) {
 } else {
     manual_width = getIntParam('manual_width', null);
     manual_height = getIntParam('manual_height', null);
+}
+
+// A cloud game has one fixed desktop. Override any stored/manual pick before
+// the first SETTINGS/r goes out, so the server never sees a viewport-sized
+// request on the path that used to trigger the Windows rebuild loop.
+if (CLOUD_FIXED_RESOLUTION.enabled && !isSharedMode) {
+  window.manual_resolution = true;
+  manual_width = CLOUD_FIXED_RESOLUTION.width;
+  manual_height = CLOUD_FIXED_RESOLUTION.height;
+  console.log(`Cloud game: resolution pinned to ${manual_width}x${manual_height}`);
 }
 
 if (getStringParam('scaling_dpi', null) === null) {
@@ -3888,6 +3905,16 @@ function sendResolutionToServer(width, height) {
     console.log("Shared mode: Resolution sending to server is blocked.");
     return;
   }
+  if (serverResolutionLocked) {
+    const resString = cloudResolutionString();
+    console.log(`Sending pinned resolution to server: ${resString}, DisplayID: ${displayId}`);
+    if (websocket && websocket.readyState === WebSocket.OPEN) {
+      websocket.send(`r,${resString},${displayId}`);
+    } else {
+      console.warn("Cannot send pinned resolution via WebSocket: Connection not open.");
+    }
+    return;
+  }
 
   let realWidth, realHeight;
   let dprUsed = 1;
@@ -5584,6 +5611,10 @@ function receiveMessage(event) {
         console.log("Shared mode: setManualResolution message ignored.");
         break;
       }
+      if (serverResolutionLocked) {
+        console.log("setManualResolution ignored: the deployment pins the framebuffer.");
+        break;
+      }
       if (window.enable_resize === false && !isSecondaryDisplay()) {
         console.log("setManualResolution ignored: the server keeps this display's size (enable_resize=false).");
         break;
@@ -5622,6 +5653,10 @@ function receiveMessage(event) {
     case 'resetResolutionToWindow':
       if (isSharedMode) {
         console.log("Shared mode: resetResolutionToWindow message ignored.");
+        break;
+      }
+      if (serverResolutionLocked) {
+        console.log("resetResolutionToWindow ignored: the deployment pins the framebuffer.");
         break;
       }
       console.log("Resetting resolution to window size.");
@@ -8893,6 +8928,16 @@ class WorkerWebSocket {
                   // server does not get told what it already said.
                   console.log('Client settings were sanitized by server rules. Applying locally:', changes);
                   handleSettingsMessage(changes, true, false);
+              }
+              // The server echoes `manual_resolution:false` because it only
+              // describes the client preference it last saw. In a pinned cloud
+              // game that echo is not a permission to fall back to viewport
+              // resizing: re-assert the fixed size after the sanitized changes
+              // above, before the manual/auto branch reads the flag.
+              if (isCloudResolutionLocked()) {
+                  window.manual_resolution = true;
+                  manual_width = CLOUD_FIXED_RESOLUTION.width;
+                  manual_height = CLOUD_FIXED_RESOLUTION.height;
               }
               if (obj.settings.encoder_backends) encoderBackends = obj.settings.encoder_backends.value || null;
               if (typeof window['encoder'] === 'string') settleServerEncoder(window['encoder'], obj.settings.encoder);

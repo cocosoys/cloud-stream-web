@@ -93,6 +93,7 @@ import { installAuthGuard } from './lib/auth-guard.js';
 import { getSessionToken, installSessionCookie, sessionAuthHeaders } from './lib/session-token.js';
 import { urlFragmentKeyword } from './lib/page-url.js';
 import { titleFromSettings } from './lib/page-title.js';
+import { CLOUD_FIXED_RESOLUTION, cloudResolutionString, isCloudResolutionLocked } from './lib/cloud-display-policy.js';
 import { storageKeyForServerKey, resolveSpec, HIDPI_SPEC, RAW_POINTER_MOTION_SPEC, GHOST_CURSOR_SPEC, MAC_CMD_AS_CTRL_SPEC } from './lib/conditional-settings.js';
 import { getRoutePrefix, getStorageAppName, canDecodeFullColor, canDecodeTenBit, tenBitFormat, canReceiveEncoder, isCaptureRefusal, isMacDesktop, displayLabel, entryPageTag, serverAnswers, rememberCcStart, forgetCcStart } from './lib/util.js';
 import { codecOfEncoder, codecCarriesFullColor, codecCarriesTenBit } from './lib/wire-codecs.js';
@@ -357,6 +358,11 @@ export default function webrtc() {
 	let rtimeout = false;
 	let manualWidth, manualHeight = 0;
 	window.manualResolution = false;
+	/**
+	 * Cloud-game deployment policy: pin the framebuffer, keep the manual-mode
+	 * code paths intact, and just stop the caller from choosing another size.
+	 */
+	let serverResolutionLocked = isCloudResolutionLocked();
 	window.fps = 0;
 	window.currentAudioBufferSize = 0;
 	let enableWebrtcStatics = false;
@@ -1698,6 +1704,13 @@ export default function webrtc() {
 			console.log("Skipping sending resolution in shared mode.");
 			return;
 		}
+		if (serverResolutionLocked) {
+			const pinned = cloudResolutionString();
+			lastRequestedStreamRes = [CLOUD_FIXED_RESOLUTION.width, CLOUD_FIXED_RESOLUTION.height];
+			console.log(`Sending pinned resolution to server: ${pinned}`);
+			webrtc.sendDataChannelMessage(`r,${pinned}`);
+			return;
+		}
 		const [realWidth, realHeight, dpr] = streamResolution(width, height);
 		if (!window.manualResolution) {
 			appliedStreamDensity = dpr;
@@ -1836,7 +1849,7 @@ export default function webrtc() {
 		if (window.manualResolution && manualWidth && manualHeight) {
 			console.log(`Applying manual resolution: ${manualWidth}x${manualHeight}`);
 			applyManualStyle(manualWidth, manualHeight, scaleLocal);
-			if (urlFragmentKeyword().startsWith('#display2')) {
+			if (CLOUD_FIXED_RESOLUTION.enabled || urlFragmentKeyword().startsWith('#display2')) {
 				sendResolutionToServer(manualWidth, manualHeight);
 			}
 		} else {
@@ -1994,6 +2007,10 @@ export default function webrtc() {
 				break;
 			case "resetResolutionToWindow":
 				if (isSharedMode) { break; }
+				if (serverResolutionLocked) {
+					console.log("resetResolutionToWindow ignored: the deployment pins the framebuffer.");
+					break;
+				}
 				console.log("Resetting to window size");
 				// The flag drops first so the re-send takes the auto path (window size times dpr).
 				window.manualResolution = false;
@@ -2021,6 +2038,10 @@ export default function webrtc() {
 			// and fall back to the nearest reported mode.
 			case "matchHostDisplay": {
 				if (isSharedMode) { break; }
+				if (serverResolutionLocked) {
+					console.log("matchHostDisplay ignored: the deployment pins the framebuffer.");
+					break;
+				}
 				const cssSize = input && input.getStreamCssSize ? input.getStreamCssSize() : null;
 				if (!cssSize) {
 					console.warn("matchHostDisplay: the stream box is not measurable yet");
@@ -2033,6 +2054,10 @@ export default function webrtc() {
 			// #89: put the host back to the mode it had before the first switch.
 			case "restoreHostDisplay":
 				if (isSharedMode) { break; }
+				if (serverResolutionLocked) {
+					console.log("restoreHostDisplay ignored: the deployment pins the framebuffer.");
+					break;
+				}
 				console.log("Restoring the host display mode");
 				webrtc.sendDataChannelMessage("dr,reset");
 				break;
@@ -2068,6 +2093,10 @@ export default function webrtc() {
 			}
 			case "setManualResolution": {
 				if (isSharedMode) { break; }
+				if (serverResolutionLocked) {
+					console.log("setManualResolution ignored: the deployment pins the framebuffer.");
+					break;
+				}
 				if (window.enable_resize === false && storageDisplayId !== 'display2') {
 					console.log("setManualResolution ignored: the server keeps this display's size (enable_resize=false).");
 					break;
@@ -3193,6 +3222,14 @@ export default function webrtc() {
 			isGamepadEnabled = getBoolParam('isGamepadEnabled', true);
 			manualWidth = getIntParam('manual_width', null);
 			manualHeight = getIntParam('manual_height', null);
+			// Cloud games have one fixed desktop. Override a stored pick before
+			// the first r/SETTINGS leaves; manual handlers stay below.
+			if (CLOUD_FIXED_RESOLUTION.enabled && !isSharedMode) {
+				window.manualResolution = true;
+				manualWidth = CLOUD_FIXED_RESOLUTION.width;
+				manualHeight = CLOUD_FIXED_RESOLUTION.height;
+				console.log(`Cloud game: resolution pinned to ${manualWidth}x${manualHeight}`);
+			}
 			// #117: 与服务端的默认编码器一致（`--video-codec vp9`）。这条只负责
 			// `server_settings` 到达前的本地记账，实际编码器仍以服务端回显为准。
 			encoder = getStringParam('encoder', 'vp9enc');
@@ -4000,6 +4037,16 @@ export default function webrtc() {
 					}
 					console.log("Server settings payload confirms auto mode. Switching to auto resize handlers.");
 					enableAutoResize();
+				}
+				// The server's echo can say `manual_resolution:false` because it
+				// only reports the client preference it last saw. In a pinned
+				// cloud game that must not re-enable viewport resizing.
+				if (isCloudResolutionLocked()) {
+					window.manualResolution = true;
+					manualWidth = CLOUD_FIXED_RESOLUTION.width;
+					manualHeight = CLOUD_FIXED_RESOLUTION.height;
+					applyManualStyle(manualWidth, manualHeight, scaleLocal);
+					disableAutoResize();
 				}
 
 				if (obj.settings.enable_webrtc_statistics && obj.settings.enable_webrtc_statistics.value === true) {

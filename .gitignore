@@ -31,3 +31,6 @@ Thumbs.db
 # 本地临时文件
 *.local
 selkies-version.txt
+
+# 构建/部署打包产物
+/target-*.zip

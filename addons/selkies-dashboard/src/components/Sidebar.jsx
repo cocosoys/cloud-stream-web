@@ -57,6 +57,7 @@
  */
 import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { displayLabel, canPlayEncoder, decoderSupportReady, canDecodeFullColor, canDecodeTenBit, tenBitFormat, codecOfEncoder, codecCarriesFullColor, codecCarriesTenBit, getStorageAppName, isMobileClient, isMacDesktop } from "../../../selkies-web-core/lib/util.js";
+import { isCloudResolutionLocked } from "../../../selkies-web-core/lib/cloud-display-policy.js";
 import { withSessionToken } from "../../../selkies-web-core/lib/session-token.js";
 import { hardwareKeyboard } from "../../../selkies-web-core/lib/hardware-keyboard.js";
 import { switchStreamMode } from "../../../selkies-web-core/lib/mode-switch.js";
@@ -95,6 +96,9 @@ import * as yaml from "js-yaml";
 
 const urlHash = urlFragmentKeyword();
 const displayId = urlHash.startsWith('#display2') ? 'display2' : 'primary';
+// A cloud game has one framebuffer; hiding these controls is the UI half of
+// the same policy the streaming core enforces before every `r` message.
+const CLOUD_RESOLUTION_LOCKED = isCloudResolutionLocked();
 
 /**
  * Union of both streaming cores' `PER_DISPLAY_SETTINGS` lists, so the
@@ -4153,7 +4157,7 @@ function Sidebar() {
                         </button>
                       </div>
                     )}
-                    {(renderableSettings.forceAlignedResolution ?? true) && (
+                    {(renderableSettings.forceAlignedResolution ?? true) && !CLOUD_RESOLUTION_LOCKED && (
                       <div className="dev-setting-item toggle-item">
                         <label
                           htmlFor="forceAlignedResolutionToggle"
@@ -4322,7 +4326,7 @@ function Sidebar() {
                     )}
                   </>
                 )}
-                {!serverSettings?.manual_resolution?.locked
+                {!CLOUD_RESOLUTION_LOCKED && !serverSettings?.manual_resolution?.locked
                   && (isSecondaryDisplay || serverSettings?.enable_resize?.value !== false) && (
                   <>
                     <div className="dev-setting-item">
@@ -4393,6 +4397,7 @@ function Sidebar() {
                     branch on purpose: it works whether or not a preset is
                     pinned, because it changes what the host *sends*, not what
                     the scaler asks for. */}
+                {!CLOUD_RESOLUTION_LOCKED && (
                 <div className="host-display-block">
                   <button
                     className={`resolution-button toggle-button ${
@@ -4432,6 +4437,7 @@ function Sidebar() {
                     </p>
                   )}
                 </div>
+                )}
                 <button
                   className={`resolution-button toggle-button ${
                     scaleLocally ? "active" : ""
