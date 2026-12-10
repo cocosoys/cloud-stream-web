@@ -46,7 +46,9 @@ const STORE_TUCKED = 'cloudstream_stats_hud_tucked';
 
 /** One line of the overlay: a label and how to render the current sample. */
 const ROWS = [
-  { key: 'fps', label: 'FPS', of: (s) => num(s.fps, 1) },
+  // 与 stream-strip 同一口径（见 stream-stats-view.js `streamStrip`）：有 server
+  // 样本就报云机出帧率，没有才退回本页 present 计数。
+  { key: 'fps', label: 'FPS', of: (s) => num(typeof s.encoded_fps === 'number' ? s.encoded_fps : s.fps, 1) },
   { key: 'rate', label: 'Video', of: (s) => rate(s) },
   { key: 'peak', label: 'Peak 250ms', of: (s) => mbps(s.peak_mbps) },
   { key: 'send', label: 'Cap→sent', of: (s) => span(s.send_ms, s.send_min_ms, s.send_max_ms) },

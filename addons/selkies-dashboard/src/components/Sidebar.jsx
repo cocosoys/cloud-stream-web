@@ -78,6 +78,7 @@ import GamepadVisualizer from "./GamepadVisualizer";
 import PlayerGamepadButton from "./PlayerGamepadButton.jsx";
 import StreamStats from "./StreamStats.jsx";
 import StreamStrip from "./StreamStrip.jsx";
+import { apiUrl } from "../lib/control-api.js";
 import ConnectionIndicator from "./ConnectionIndicator.jsx";
 import { getTranslator } from "../translations";
 import {
@@ -2485,7 +2486,7 @@ function Sidebar() {
       tone: "pending",
       text: t("sections.video.qualityTierPending", { tier: label }),
     });
-    fetch(`/api/v1/control/quality/${encodeURIComponent(tier)}`, {
+    fetch(apiUrl(`/api/v1/control/quality/${encodeURIComponent(tier)}`), {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -3820,20 +3821,36 @@ function Sidebar() {
                         <small>{t("sections.video.encoderFixedNote", "server's only one")}</small>
                       </span>
                     ) : (
-                      <select
-                        id="encoderSelect"
-                        value={encoder}
-                        onChange={handleEncoderChange}
-                        disabled={!serverSettings || dynamicEncoderOptions.length <= 1}
-                      >
-                        {dynamicEncoderOptions.map((enc) => (
-                          <option key={enc} value={enc} disabled={!canPlayEncoder(enc, isWebrtc)}>
-                            {canPlayEncoder(enc, isWebrtc)
-                              ? displayLabel(enc)
-                              : `${displayLabel(enc)} (${t("sections.video.encoderUnsupported")})`}
-                          </option>
-                        ))}
-                      </select>
+                      <>
+                        <select
+                          id="encoderSelect"
+                          value={encoder}
+                          onChange={handleEncoderChange}
+                          // WebSockets 模式下这一行不是"选项"：服务端的编码器在启动时
+                          // 由 `video_codec` 定死，页面改这个值只改本机偏好，串流不会
+                          // 换编码器 —— 点下去什么都不会发生，正是"切到 VP9 没反应"。
+                          // 禁用并在下面写清楚，比让它看起来可点要诚实。
+                          disabled={!isWebrtc || !serverSettings || dynamicEncoderOptions.length <= 1}
+                          title={!isWebrtc
+                            ? t("sections.video.encoderWsFixedTitle",
+                              "WebSockets 模式下编码器由云机启动参数决定（stream-config.toml 的 video_codec），改这里不会换编码器。")
+                            : undefined}
+                        >
+                          {dynamicEncoderOptions.map((enc) => (
+                            <option key={enc} value={enc} disabled={!canPlayEncoder(enc, isWebrtc)}>
+                              {canPlayEncoder(enc, isWebrtc)
+                                ? displayLabel(enc)
+                                : `${displayLabel(enc)} (${t("sections.video.encoderUnsupported")})`}
+                            </option>
+                          ))}
+                        </select>
+                        {!isWebrtc && (
+                          <small className="setting-fact" style={{ marginTop: 4 }}>
+                            {t("sections.video.encoderWsFixedNote",
+                              "编码器由云机启动参数固定，改这里不生效")}
+                          </small>
+                        )}
+                      </>
                     )}
                   </div>
                 )}

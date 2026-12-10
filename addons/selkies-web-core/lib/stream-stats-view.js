@@ -305,7 +305,14 @@ export function streamTiles(latest, transport, history = null) {
  * @returns {Array<{key: string, value: string, warn: boolean}>}
  */
 export function streamStrip(latest, transport) {
-  const fps = latest && typeof latest.fps === 'number' ? `${shownNumber(latest.fps)} fps` : '\u2013';
+  // 这里的"帧率"是**云机出帧率**（server 的 `encoded_fps`：新帧 + 重发帧除以窗口），
+  // 不是本页画到屏上的帧数。`latest.fps` 是后者，在 websockets 模式下它由 canvas
+  // 的 present 计数得出：后台标签、或被大画面软件解码拖住时它会在 0–1 之间徘徊，
+  // 而云机其实一秒出了三十几帧 —— 面板上把这个数字当"FPS"读，等于拿本地绘制速度
+  // 给云机判死刑。没有 server 样本时才退回本页计数（WebRTC 下两者本就一致）。
+  const fps = latest && typeof latest.encoded_fps === 'number'
+    ? `${shownNumber(latest.encoded_fps)} fps`
+    : latest && typeof latest.fps === 'number' ? `${shownNumber(latest.fps)} fps` : '\u2013';
   const keys = transport === 'webrtc' ? ['video_mbps', 'send_ms'] : ['video_mbps', 'send_ms', 'rtt_ms'];
   return [{ key: 'fps', value: fps, warn: false }, ...keys.map((key) => {
     if (key !== 'rtt_ms') return { key, ...figure(latest, key) };
